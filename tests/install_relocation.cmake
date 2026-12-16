@@ -4,7 +4,8 @@ file(REMOVE_RECURSE "${prefix}")
 execute_process(COMMAND "${CMAKE_COMMAND}" --install "${BUILD_DIR}" --prefix "${prefix}"
     OUTPUT_QUIET COMMAND_ERROR_IS_FATAL ANY)
 
-set(ENV{LD_LIBRARY_PATH} "${prefix}/${LIBDIR}")
+# The installed library comes first; dependencies outside the system paths stay reachable
+set(ENV{LD_LIBRARY_PATH} "${prefix}/${LIBDIR}:$ENV{LD_LIBRARY_PATH}")
 execute_process(COMMAND "${TOOL}" OUTPUT_VARIABLE registry COMMAND_ERROR_IS_FATAL ANY)
 string(FIND "${registry}" "${prefix}/${DATADIR}/torito/hooks/" installed)
 if(installed EQUAL -1)

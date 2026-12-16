@@ -69,6 +69,8 @@ jobs:
         run: cmake --build build --parallel
 
       - name: Run tests
+        env:
+          LD_LIBRARY_PATH: /opt/torito-deps/lib:/opt/torito-deps/lib/x86_64-linux-gnu
         run: ctest --test-dir build --output-on-failure
 
   asan-ubsan:
@@ -139,5 +141,6 @@ jobs:
       - name: Run tests under ASan and UBSan
         env:
           ASAN_OPTIONS: detect_leaks=0
+          LD_LIBRARY_PATH: /opt/torito-deps/lib:/opt/torito-deps/lib/x86_64-linux-gnu
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: ctest --test-dir build --output-on-failure
