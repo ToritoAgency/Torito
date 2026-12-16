@@ -118,6 +118,10 @@ handful of kernel functions and has no tests.
 Report vulnerabilities privately through **Security → Advisories → Report a vulnerability**. Include the version or
 commit, the affected component, a harmless proof of concept, and what you expected to happen.
 
+## License
+
+Copyright (C) 2026 Christian Leone. Torito is free software under the GNU General Public License, version 2 only ([GPL-2.0-only](LICENSE)).
+
 ## Third party
 
 | Component | Version | License |
