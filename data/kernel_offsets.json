@@ -1,0 +1,138 @@
+{
+  "_comment": "KernelOffsetFallback data file — community-sourced field offsets for undocumented NT kernel structures (those not covered by WDK public headers), keyed by Windows build number. Source: Vergilius Project (https://www.vergiliusproject.com) field dumps, cross-checked against published PDB-derived offset tables. Only the field subset that WindowsKernel's decoy-list and DKOM code actually reads is listed per structure — adding a superset is fine but not required. Build numbers are the dwFileVersionLS high-16 value from ntoskrnl.exe's VS_FIXEDFILEINFO resource (what KernelOffsetFallback::ResolveBuildNumber extracts). WDK-public structures (_DRIVER_OBJECT, _DEVICE_OBJECT, _IRP, _IO_STACK_LOCATION, _LIST_ENTRY) are NOT listed here; they are version-stable and their offsets are hardcoded from public WDK headers in WindowsKernel's constructor. To add a build: fetch ntoskrnl.pdb from Microsoft's symbol server for that build, run `llvm-pdbutil dump -types ntoskrnl.pdb | grep -A20 '_EPROCESS'`, and record the field offsets here.",
+
+  "19041": {
+    "_comment": "Windows 10 20H1 (May 2020 Update). Verified against Vergilius Project ntoskrnl 10.0.19041.1.",
+    "_EPROCESS": {
+      "totalSize": 2304,
+      "fields": {
+        "UniqueProcessId":     1088,
+        "ActiveProcessLinks":  1096,
+        "Token":               1208,
+        "ObjectTable":         1392,
+        "ImageFileName":       1448
+      }
+    },
+    "_TOKEN": {
+      "totalSize": 704,
+      "fields": {
+        "SessionId": 24,
+        "TokenId":   48
+      }
+    },
+    "_HANDLE_TABLE": {
+      "totalSize": 128,
+      "fields": {
+        "HandleCount": 0
+      }
+    }
+  },
+
+  "19042": {
+    "_comment": "Windows 10 20H2 (October 2020 Update). Same _EPROCESS/_TOKEN/_HANDLE_TABLE layout as 19041.",
+    "_EPROCESS": {
+      "totalSize": 2304,
+      "fields": {
+        "UniqueProcessId":     1088,
+        "ActiveProcessLinks":  1096,
+        "Token":               1208,
+        "ObjectTable":         1392,
+        "ImageFileName":       1448
+      }
+    },
+    "_TOKEN": {
+      "totalSize": 704,
+      "fields": {
+        "SessionId": 24,
+        "TokenId":   48
+      }
+    },
+    "_HANDLE_TABLE": {
+      "totalSize": 128,
+      "fields": {
+        "HandleCount": 0
+      }
+    }
+  },
+
+  "19043": {
+    "_comment": "Windows 10 21H1. Same layout as 19041.",
+    "_EPROCESS": {
+      "totalSize": 2304,
+      "fields": {
+        "UniqueProcessId":     1088,
+        "ActiveProcessLinks":  1096,
+        "Token":               1208,
+        "ObjectTable":         1392,
+        "ImageFileName":       1448
+      }
+    },
+    "_TOKEN": {
+      "totalSize": 704,
+      "fields": {
+        "SessionId": 24,
+        "TokenId":   48
+      }
+    },
+    "_HANDLE_TABLE": {
+      "totalSize": 128,
+      "fields": {
+        "HandleCount": 0
+      }
+    }
+  },
+
+  "19044": {
+    "_comment": "Windows 10 21H2. Same layout as 19041.",
+    "_EPROCESS": {
+      "totalSize": 2304,
+      "fields": {
+        "UniqueProcessId":     1088,
+        "ActiveProcessLinks":  1096,
+        "Token":               1208,
+        "ObjectTable":         1392,
+        "ImageFileName":       1448
+      }
+    },
+    "_TOKEN": {
+      "totalSize": 704,
+      "fields": {
+        "SessionId": 24,
+        "TokenId":   48
+      }
+    },
+    "_HANDLE_TABLE": {
+      "totalSize": 128,
+      "fields": {
+        "HandleCount": 0
+      }
+    }
+  },
+
+  "19045": {
+    "_comment": "Windows 10 22H2 (final Windows 10 feature release). Same layout as 19041.",
+    "_EPROCESS": {
+      "totalSize": 2304,
+      "fields": {
+        "UniqueProcessId":     1088,
+        "ActiveProcessLinks":  1096,
+        "Token":               1208,
+        "ObjectTable":         1392,
+        "ImageFileName":       1448
+      }
+    },
+    "_TOKEN": {
+      "totalSize": 704,
+      "fields": {
+        "SessionId": 24,
+        "TokenId":   48
+      }
+    },
+    "_HANDLE_TABLE": {
+      "totalSize": 128,
+      "fields": {
+        "HandleCount": 0
+      }
+    }
+  }
+}

@@ -1,0 +1,141 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build-and-test:
+    name: ubuntu-24.04 (gcc, Release)
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build pkg-config nlohmann-json3-dev liblua5.4-dev libgtest-dev
+
+      - name: Cache Capstone 5.0.7 and Unicorn 2.1.4
+        id: deps-cache
+        uses: actions/cache@v4
+        with:
+          path: /opt/torito-deps
+          key: torito-deps-ubuntu-24.04-capstone-5.0.7-unicorn-2.1.4
+
+      - name: Build Capstone 5.0.7 and Unicorn 2.1.4 if needed
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        run: |
+          sudo mkdir -p /opt/torito-deps
+          sudo chown "$USER:$USER" /opt/torito-deps
+
+          curl -fsSL https://github.com/capstone-engine/capstone/archive/refs/tags/5.0.7.tar.gz -o /tmp/capstone.tar.gz
+          tar -xzf /tmp/capstone.tar.gz -C /tmp
+          cmake -S /tmp/capstone-5.0.7 -B /tmp/capstone-build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/opt/torito-deps \
+            -DCAPSTONE_BUILD_SHARED=ON \
+            -DCAPSTONE_BUILD_TESTS=OFF \
+            -DCAPSTONE_BUILD_CSTOOL=OFF \
+            -DCAPSTONE_ARCHITECTURE_DEFAULT=OFF \
+            -DCAPSTONE_X86_SUPPORT=ON
+          cmake --build /tmp/capstone-build
+          cmake --install /tmp/capstone-build
+
+          curl -fsSL https://github.com/unicorn-engine/unicorn/archive/refs/tags/2.1.4.tar.gz -o /tmp/unicorn.tar.gz
+          tar -xzf /tmp/unicorn.tar.gz -C /tmp
+          cmake -S /tmp/unicorn-2.1.4 -B /tmp/unicorn-build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/opt/torito-deps \
+            -DUNICORN_ARCH=x86 \
+            -DUNICORN_BUILD_TESTS=OFF
+          cmake --build /tmp/unicorn-build
+          cmake --install /tmp/unicorn-build
+
+      - name: Configure
+        env:
+          PKG_CONFIG_PATH: /opt/torito-deps/lib/pkgconfig:/opt/torito-deps/lib/x86_64-linux-gnu/pkgconfig
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DTORITO_BUILD_TESTS=ON \
+            -DTORITO_BUILD_EXAMPLES=ON \
+            -DCMAKE_PREFIX_PATH=/opt/torito-deps
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Run tests
+        run: ctest --test-dir build --output-on-failure
+
+  asan-ubsan:
+    name: ubuntu-24.04 (gcc, Debug, ASan+UBSan)
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build pkg-config nlohmann-json3-dev liblua5.4-dev libgtest-dev
+
+      - name: Cache Capstone 5.0.7 and Unicorn 2.1.4
+        id: deps-cache
+        uses: actions/cache@v4
+        with:
+          path: /opt/torito-deps
+          key: torito-deps-ubuntu-24.04-capstone-5.0.7-unicorn-2.1.4
+
+      - name: Build Capstone 5.0.7 and Unicorn 2.1.4 if needed
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        run: |
+          sudo mkdir -p /opt/torito-deps
+          sudo chown "$USER:$USER" /opt/torito-deps
+
+          curl -fsSL https://github.com/capstone-engine/capstone/archive/refs/tags/5.0.7.tar.gz -o /tmp/capstone.tar.gz
+          tar -xzf /tmp/capstone.tar.gz -C /tmp
+          cmake -S /tmp/capstone-5.0.7 -B /tmp/capstone-build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/opt/torito-deps \
+            -DCAPSTONE_BUILD_SHARED=ON \
+            -DCAPSTONE_BUILD_TESTS=OFF \
+            -DCAPSTONE_BUILD_CSTOOL=OFF \
+            -DCAPSTONE_ARCHITECTURE_DEFAULT=OFF \
+            -DCAPSTONE_X86_SUPPORT=ON
+          cmake --build /tmp/capstone-build
+          cmake --install /tmp/capstone-build
+
+          curl -fsSL https://github.com/unicorn-engine/unicorn/archive/refs/tags/2.1.4.tar.gz -o /tmp/unicorn.tar.gz
+          tar -xzf /tmp/unicorn.tar.gz -C /tmp
+          cmake -S /tmp/unicorn-2.1.4 -B /tmp/unicorn-build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/opt/torito-deps \
+            -DUNICORN_ARCH=x86 \
+            -DUNICORN_BUILD_TESTS=OFF
+          cmake --build /tmp/unicorn-build
+          cmake --install /tmp/unicorn-build
+
+      - name: Configure with ASan and UBSan
+        env:
+          PKG_CONFIG_PATH: /opt/torito-deps/lib/pkgconfig:/opt/torito-deps/lib/x86_64-linux-gnu/pkgconfig
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DTORITO_ENABLE_ASAN=ON \
+            -DTORITO_ENABLE_UBSAN=ON \
+            -DTORITO_BUILD_TESTS=ON \
+            -DTORITO_BUILD_EXAMPLES=ON \
+            -DCMAKE_PREFIX_PATH=/opt/torito-deps
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Run tests under ASan and UBSan
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: ctest --test-dir build --output-on-failure
