@@ -1572,6 +1572,10 @@ bool WindowsSystem::SetActiveProcessRegister(RegId regId, uint64_t value) {
     if (!activeProc) return false;
     try {
         activeProc->GetEngine()->WriteRegister<uint64_t>(activeProc->GetModeRegister(regId), value);
+        // Resuming reloads the thread's saved context, so a paused edit has to be saved into it.
+        if (IsPaused()) {
+            if (WindowsThread* thread = activeProc->GetThread(activeProc->GetCurrentThreadId())) thread->SaveContext();
+        }
         return true;
     } catch (...) { return false; }
 }

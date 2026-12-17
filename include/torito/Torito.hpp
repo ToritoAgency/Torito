@@ -195,6 +195,12 @@ public:
     void SetBreakOnTlsCallback(bool enabled);
 
     /**
+     * @brief Enables or disables pausing on an unhandled exception, before it ends the process.
+     * @param enabled Whether to pause.
+     */
+    void SetPauseOnCrash(bool enabled);
+
+    /**
      * @brief Enables or disables auto-pausing at the first captured OEP.
      * @param enabled Whether to pause at the captured OEP.
      */

@@ -78,6 +78,7 @@ public:
 	std::unordered_set<std::string> apiCallsAlreadyBrokenOn;										///< Dedup set for breakOnAnyApiCall in unique-only mode — an API already in here won't pause again
 	bool breakOnAnyApiCall = false;																///< Wildcard breakpoint: pause on API calls that aren't individually registered in apiBreakpoints
 	bool breakOnAnyApiCallUniqueOnly = true;														///< When breakOnAnyApiCall is set, true = pause once per distinct API (see apiCallsAlreadyBrokenOn), false = pause on every single call
+	std::atomic<bool> pauseOnCrash{ false };														///< Pause on an unhandled exception before it ends the process
 	bool breakOnTlsCallback = false;																///< Pause before each TLS callback / CRT DllMain entry point runs its first instruction
 	std::unordered_set<uint64_t> codeBreakpoints;												///< Active code breakpoints (addresses)
 	uint32_t currentActiveProcessId;															///< Current active process ID

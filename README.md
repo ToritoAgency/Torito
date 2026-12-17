@@ -12,7 +12,7 @@
 
 <br><br>
 
-<a href="https://github.com/ToritoAgency/Torito/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/ToritoAgency/Torito/ci.yml?branch=main&label=CI&style=flat-square&labelColor=2b2f33" alt="CI"></a>
+<a href="https://github.com/ToritoAgency/Torito/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/ToritoAgency/Torito/release.yml?label=build&style=flat-square&labelColor=2b2f33" alt="Build"></a>
 <img src="https://img.shields.io/badge/status-in_development-505760?style=flat-square&labelColor=2b2f33" alt="Status: in development">
 <img src="https://img.shields.io/badge/C%2B%2B-20-505760?style=flat-square&labelColor=2b2f33" alt="C++20">
 <img src="https://img.shields.io/badge/platform-linux_x86__64-505760?style=flat-square&labelColor=2b2f33" alt="Platform: Linux x86_64">

@@ -9474,3 +9474,13 @@ void APIHooks::Kernel32::WriteConsoleA(WindowsProcess& proc) {
 	proc.LogProcess(LogLevel::CodeHook, std::format("WriteConsoleA(hConsoleOutput: 0x{:X}, nNumberOfCharsToWrite: {}) -> Success: 1 (\"{}\")", hConsoleOutput, nNumberOfCharsToWrite, content));
 	proc.GetEngine()->WriteRegister(proc.GetModeRegister(RegId::AX), 1);
 }
+
+/**
+ * @brief Hook for GetVersion, packing the version found in the emulated shared user data.
+ * @param proc The WindowsProcess instance.
+ */
+void APIHooks::Kernel32::GetVersion(WindowsProcess& proc) {
+	const auto version = proc.GetEngine()->ReadMemory<KUSER_SHARED_DATA>(proc.processInfo.config.context.kuserSharedDataAddress);
+	const uint32_t result = (version.NtMajorVersion & 0xff) | ((version.NtMinorVersion & 0xff) << 8) | ((version.NtBuildNumber & 0xffff) << 16);
+	proc.GetEngine()->WriteRegister(proc.GetModeRegister(RegId::AX), result);
+}

@@ -801,8 +801,7 @@ bool Engine::ForceBranch(bool takeBranch) {
     if (len == 0 || len > kMaxX86InsnBytes) len = 1;
 
     uint64_t newIp = takeBranch ? decoded.branchTarget : (currentAddress + len);
-    proc->GetEngine()->WriteRegister(proc->GetModeRegister(RegId::IP), newIp);
-    return true;
+    return sys.SetActiveProcessRegister(RegId::IP, newIp);
 }
 
 /**
@@ -813,6 +812,16 @@ bool Engine::ForceBranch(bool takeBranch) {
 void Engine::SetBreakOnAnyApiCall(bool enabled, bool uniqueOnly) {
     if (impl_ && impl_->system) {
         impl_->system->SetBreakOnAnyApiCall(enabled, uniqueOnly);
+    }
+}
+
+/**
+ * @brief Enables or disables pausing on an unhandled exception, before it ends the process.
+ * @param enabled Whether to pause.
+ */
+void Engine::SetPauseOnCrash(bool enabled) {
+    if (impl_ && impl_->system) {
+        impl_->system->pauseOnCrash = enabled;
     }
 }
 

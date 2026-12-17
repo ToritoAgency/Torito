@@ -1,8 +1,10 @@
-name: CI
+name: Build and release
 
+# Runs for a release tag, or by hand from the Actions tab.
 on:
   push:
-  pull_request:
+    tags: ['v*']
+  workflow_dispatch:
 
 jobs:
   build-and-test:
@@ -144,3 +146,53 @@ jobs:
           LD_LIBRARY_PATH: /opt/torito-deps/lib:/opt/torito-deps/lib/x86_64-linux-gnu
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: ctest --test-dir build --output-on-failure
+
+  release:
+    name: Draft the release
+    needs: [build-and-test, asan-ubsan]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build pkg-config nlohmann-json3-dev liblua5.4-dev
+
+      - name: Restore Capstone and Unicorn
+        uses: actions/cache/restore@v4
+        with:
+          path: /opt/torito-deps
+          key: torito-deps-ubuntu-24.04-capstone-5.0.7-unicorn-2.1.4
+          fail-on-cache-miss: true
+
+      - name: Package
+        env:
+          PKG_CONFIG_PATH: /opt/torito-deps/lib/pkgconfig:/opt/torito-deps/lib/x86_64-linux-gnu/pkgconfig
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          grep -q "project(Torito LANGUAGES C CXX VERSION $version)" CMakeLists.txt || { echo "tag does not match the version in CMakeLists.txt"; exit 1; }
+          name=torito-$version-linux-x86_64
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTORITO_BUILD_TESTS=OFF \
+            -DCMAKE_PREFIX_PATH=/opt/torito-deps -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_INSTALL_RPATH='$ORIGIN;$ORIGIN/../lib'
+          cmake --build build --parallel
+          cmake --install build --prefix "$PWD/$name"
+          find /opt/torito-deps -name 'libcapstone.so*' -exec cp -a {} "$name/lib/" \;
+          find /opt/torito-deps -name 'libunicorn.so*' -exec cp -a {} "$name/lib/" \;
+          mkdir out
+          tar -czf "out/$name.tar.gz" "$name"
+          # GPL: the source that matches the binary goes out with it.
+          git archive --prefix=torito/ -o out/torito-source.tar.gz HEAD
+          curl -fsSL https://github.com/capstone-engine/capstone/archive/refs/tags/5.0.7.tar.gz -o out/capstone-5.0.7.tar.gz
+          curl -fsSL https://github.com/unicorn-engine/unicorn/archive/refs/tags/2.1.4.tar.gz -o out/unicorn-2.1.4.tar.gz
+          (cd out && sha256sum * > SHA256SUMS)
+
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" out/* --draft --title "Torito ${GITHUB_REF_NAME#v}" --generate-notes

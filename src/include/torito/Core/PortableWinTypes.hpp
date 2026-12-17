@@ -929,9 +929,17 @@ inline uint32_t Utf8Decode(const char* s, int len, int& i) {
     return 0xFFFD;
 }
 
+constexpr int kCp1252ExtendedCount = 32; ///< Bytes 0x80 to 0x9F, where CP-1252 differs from Latin-1
+inline constexpr char16_t kCp1252Extended[kCp1252ExtendedCount] = {
+    0x20ac, 0x0081, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021,
+    0x02c6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008d, 0x017d, 0x008f,
+    0x0090, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014,
+    0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0x009d, 0x017e, 0x0178
+}; ///< UTF-16 value of each of those bytes
+
 /**
- * @brief Maps a character string to a UTF-16 (wide character) string using UTF-8 semantics.
- * @param codePage Code page identifier (ignored; conversion uses UTF-8).
+ * @brief Maps a character string to UTF-16 using CP-1252 or UTF-8 semantics.
+ * @param codePage Code page identifier.
  * @param dwFlags Conversion flags (ignored).
  * @param lpMultiByteStr Pointer to character string to convert.
  * @param cbMultiByte Size in bytes of source string, or -1 if null-terminated.
@@ -944,7 +952,13 @@ inline int MultiByteToWideChar(uint32_t codePage, DWORD dwFlags, const char* lpM
     int outCount = 0;
 
     for (int i = 0; i < len; ) {
-        uint32_t cp = Utf8Decode(lpMultiByteStr, len, i);
+        uint32_t cp;
+        if (codePage == 1252) {
+            uint8_t byte = static_cast<uint8_t>(lpMultiByteStr[i++]);
+            cp = byte >= 0x80 && byte <= 0x9f ? kCp1252Extended[byte - 0x80] : byte;
+        } else {
+            cp = Utf8Decode(lpMultiByteStr, len, i);
+        }
         if (cp <= 0xFFFF) {
             if (cchWideChar) {
                 if (outCount < cchWideChar) {
@@ -980,8 +994,8 @@ inline int MultiByteToWideChar(uint32_t codePage, DWORD dwFlags, const char* lpM
 }
 
 /**
- * @brief Maps a UTF-16 (wide character) string to a character string using UTF-8 semantics.
- * @param codePage Code page identifier (ignored; conversion uses UTF-8).
+ * @brief Maps UTF-16 to a character string using CP-1252 or UTF-8 semantics.
+ * @param codePage Code page identifier.
  * @param dwFlags Conversion flags (ignored).
  * @param lpWideCharStr Pointer to wide character string to convert.
  * @param cchWideChar Size in characters of source string, or -1 if null-terminated.
@@ -1020,7 +1034,17 @@ inline int WideCharToMultiByte(uint32_t codePage, DWORD dwFlags, const char16_t*
             i += 1;
         }
 
-        if (cp < 0x80) {
+        if (codePage == 1252) {
+            int byte = (cp < 0x80 || (cp >= 0xa0 && cp <= 0xff)) ? static_cast<int>(cp) : -1;
+            for (int j = 0; byte < 0 && j < kCp1252ExtendedCount; ++j) {
+                if (kCp1252Extended[j] == cp) byte = 0x80 + j;
+            }
+            if (byte < 0) {
+                byte = lpDefaultChar ? static_cast<unsigned char>(*lpDefaultChar) : '?';
+                if (lpUsedDefaultChar) *lpUsedDefaultChar = TRUE;
+            }
+            put(static_cast<char>(byte));
+        } else if (cp < 0x80) {
             put(static_cast<char>(cp));
         }
         

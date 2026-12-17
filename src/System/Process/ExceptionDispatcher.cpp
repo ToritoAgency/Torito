@@ -1310,7 +1310,14 @@ void ExceptionDispatcher::RegisterVectoredTrapHook() {
 		/**
 		 * @brief Stops the process after an unhandled exception.
 		 */
-		auto TerminateUnhandled = [&proc, &av]() {
+		auto TerminateUnhandled = [&proc, &av, &RestoreContextToCpu]() {
+			// Pause on the faulting state first; resuming faults again and then terminates.
+			if (proc.windowsSystem->pauseOnCrash && proc.processInfo.crashPausedAddress != av.exceptionAddress) {
+				RestoreContextToCpu();
+				av.phase = Phase::Inactive;
+				proc.PauseOnCrash(av.exceptionAddress, av.exceptionCode);
+				return;
+			}
 			proc.LogProcess(LogLevel::Fatal, std::format("Unhandled exception 0x{:X}: no VEH/SEH/VCH handler or top-level filter resolved it. Terminating process.", av.exceptionCode));
 
 			proc.processInfo.programExited = true;

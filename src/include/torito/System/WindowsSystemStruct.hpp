@@ -557,6 +557,7 @@ struct ProcessInfo {
     PEInfo peInfo;										        ///< PEInfo struct
     std::queue<uint64_t> pendingDynamicTls; ///< Pending dynamic TLS callbacks
     bool pendingInsnHookStop = false;                           ///< Instruction hook requested a stop at the next code hook
+    uint64_t crashPausedAddress = 0;                            ///< Faulting address already paused on, so resuming from it ends the process
     uint64_t pendingTlsBreakpointAddress = 0;                   ///< Address of a just-scheduled TLS callback/DLL entry point still awaiting its first instruction, checked by the code hook when WindowsSystem::breakOnTlsCallback is enabled
     bool programExited = false;                                 ///< Did the program exit call get executed
     bool retTrampolineMapped = false;                           ///< The RET trampoline for SEH dispatch has been mapped in the process address space

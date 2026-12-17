@@ -1737,6 +1737,12 @@ namespace APIHooks::Kernel32 {
     void GetLogicalProcessorInformationEx(WindowsProcess& proc);
 
     /**
+     * @brief Hook for GetVersion, packing the version found in the emulated shared user data.
+     * @param proc The WindowsProcess instance.
+     */
+    void GetVersion(WindowsProcess& proc);
+
+    /**
      * @brief Hook for GetVersionExA.
      * @param proc The WindowsProcess instance.
      */

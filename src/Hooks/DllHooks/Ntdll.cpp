@@ -1864,7 +1864,21 @@ void APIHooks::Ntdll::NtWriteFile(WindowsProcess& proc) {
 	uint64_t bytesWritten = 0;
 	Handle* h = proc.windowsSystem->GetHandle(static_cast<uint32_t>(fileHandle));
 
-	if (h == nullptr || h->type != Handle::Type::File) {
+	if (fileHandle == proc.processInfo.config.stdoutHandle || fileHandle == proc.processInfo.config.stderrHandle) {
+		if (static_cast<uint64_t>(length) > APIHooks::Common::kMaxGuestBufferBytes) {
+			status = 0xC0000017u; // STATUS_NO_MEMORY
+		} else {
+			try {
+				if (length && !buffer) throw std::runtime_error("Null write buffer");
+				auto bytes = length ? proc.GetEngine()->ReadMemory(buffer, length) : std::vector<uint8_t>{};
+				APIHooks::Common::WriteToHandle(proc, fileHandle, std::string(bytes.begin(), bytes.end()), "NtWriteFile");
+				bytesWritten = bytes.size();
+				status = 0; // STATUS_SUCCESS
+			} catch (const std::exception&) {
+				status = 0xC0000005u; // STATUS_ACCESS_VIOLATION
+			}
+		}
+	} else if (h == nullptr || h->type != Handle::Type::File) {
 		status = 0xC0000008u; // STATUS_INVALID_HANDLE
 	} else {
 		VFSFile* vfsFile = reinterpret_cast<VFSFile*>(h->payload);
@@ -4376,4 +4390,71 @@ void APIHooks::Ntdll::VDbgPrintExWithPrefixInternal(WindowsProcess& proc) {
 	// The raw format string is logged without formatting its variable arguments.
 	proc.LogProcess(LogLevel::CodeHook, std::format("vDbgPrintExWithPrefixInternal(Prefix: \"{}\", Format: \"{}\") -> NT Status: 0x0", prefix, format), CATEGORY_ANTI_ANALYSIS);
 	proc.GetEngine()->WriteRegister(proc.GetModeRegister(RegId::AX), STATUS_SUCCESS);
+}
+
+/**
+ * @brief Hook for memcmp, comparing the two buffers as unsigned bytes.
+ * @param proc The WindowsProcess instance.
+ */
+void APIHooks::Ntdll::Memcmp(WindowsProcess& proc) {
+	const uint64_t lhs = proc.GetFunctionArgument(0);
+	const uint64_t rhs = proc.GetFunctionArgument(1);
+	const uint64_t length = proc.GetFunctionArgument(2);
+	int result = 0;
+	if (length && length <= APIHooks::Common::kMaxGuestBufferBytes) {
+		auto a = proc.GetEngine()->ReadMemory(lhs, length);
+		auto b = proc.GetEngine()->ReadMemory(rhs, length);
+		for (size_t i = 0; i < length; ++i) {
+			if (a[i] != b[i]) { result = int(a[i]) - int(b[i]); break; }
+		}
+	}
+	proc.GetEngine()->WriteRegister(proc.GetModeRegister(RegId::AX), static_cast<uint32_t>(result));
+}
+
+/**
+ * @brief Hook for ResolveDelayLoadedAPI, loading the module and patching the delay import slot.
+ * @param proc The WindowsProcess instance.
+ */
+void APIHooks::Ntdll::ResolveDelayLoadedAPI(WindowsProcess& proc) {
+	const uint64_t image = proc.GetFunctionArgument(0);
+	const uint64_t descriptor = proc.GetFunctionArgument(1);
+	const uint64_t thunk = proc.GetFunctionArgument(4);
+	auto* engine = proc.GetEngine();
+	uint64_t address = 0;
+	try {
+		const uint32_t attrs = engine->ReadMemory<uint32_t>(descriptor);
+		const uint32_t nameRva = engine->ReadMemory<uint32_t>(descriptor + 4);
+		const uint32_t moduleRva = engine->ReadMemory<uint32_t>(descriptor + 8);
+		const uint32_t iatRva = engine->ReadMemory<uint32_t>(descriptor + 12);
+		const uint32_t intRva = engine->ReadMemory<uint32_t>(descriptor + 16);
+		const uint64_t width = proc.Is64Mode() ? 8 : 4;
+		if (attrs == 1 && thunk >= image + iatRva && (thunk - image - iatRva) % width == 0) {
+			const uint64_t offset = thunk - image - iatRva;
+			const uint64_t entry = proc.Is64Mode() ? engine->ReadMemory<uint64_t>(image + intRva + offset)
+				: engine->ReadMemory<uint32_t>(image + intRva + offset);
+			const uint64_t ordinalFlag = proc.Is64Mode() ? (1ull << 63) : (1ull << 31);
+			std::string function = entry & ordinalFlag ? "Ordinal_" + std::to_string(entry & 0xffff)
+				: proc.ReadNullTerminatedString(image + entry + 2);
+			std::string dll = proc.ReadNullTerminatedString(image + nameRva);
+			proc.LoadDll(dll, proc.Is64Mode());
+			address = proc.GetFunctionAddress(dll, function);
+			if (address) {
+				std::string normalized = dll;
+				std::transform(normalized.begin(), normalized.end(), normalized.begin(), [](unsigned char c) { return std::tolower(c); });
+				if (normalized.ends_with(".dll")) normalized.resize(normalized.size() - 4);
+				if (normalized.rfind("api-ms-win-", 0) == 0 || normalized.rfind("ext-ms-win-", 0) == 0) normalized = proc.ResolveApiSetTarget(normalized);
+				auto& info = proc.Is64Mode() ? proc.processInfo.hookInfo64 : proc.processInfo.hookInfo32;
+				const auto module = info.dllAddr.find(normalized);
+				if (proc.Is64Mode()) {
+					engine->WriteMemory<uint64_t>(thunk, address);
+					if (moduleRva && module != info.dllAddr.end()) engine->WriteMemory<uint64_t>(image + moduleRva, module->second);
+				} else {
+					engine->WriteMemory<uint32_t>(thunk, static_cast<uint32_t>(address));
+					if (moduleRva && module != info.dllAddr.end()) engine->WriteMemory<uint32_t>(image + moduleRva, static_cast<uint32_t>(module->second));
+				}
+			}
+			proc.LogProcess(LogLevel::CodeHook, std::format("ResolveDelayLoadedAPI({}!{}) -> 0x{:X}", dll, function, address));
+		}
+	} catch (const std::exception&) { }
+	engine->WriteRegister(proc.GetModeRegister(RegId::AX), address);
 }

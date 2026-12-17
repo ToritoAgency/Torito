@@ -3,6 +3,7 @@
 #include <torito/System/WindowsSystem.hpp>
 #include <torito/Format/PEFile.hpp>
 #include <torito/Core/Utils.hpp>
+#include <set>
 #include <torito/Emulation/UnicornEngine.hpp>
 #include <torito/Emulation/CapstoneEngine.hpp>
 #include <nlohmann/json.hpp>
@@ -282,7 +283,7 @@ const PEInfo ModuleLoader::LoadBinary(const std::string& filePath) {
     PEFile pe(filePath);
     process.processInfo.peInfo = pe.GetPEInfo();
     bool aslrEnabled = process.windowsSystem->systemInfo.processConfig.aslrEnabled;
-    process.processInfo.peInfo.imageBase = aslrEnabled
+    process.processInfo.peInfo.imageBase = aslrEnabled && !process.processInfo.peInfo.relocations.empty()
         ? Utils::GetRandomizedAddress(process.processInfo.peInfo.is64 ? Exe64 : Exe32)
         : process.processInfo.peInfo.preferredBase;
 
@@ -306,7 +307,7 @@ const PEInfo ModuleLoader::LoadBinary(const std::string& filePath) {
  * @param is64 Whether to load into the 64-bit environment.
  */
 void ModuleLoader::LoadDll(const std::string& filePath, bool is64) {
-    if (filePath.find("api-ms-win-") == 0) {
+    if (filePath.find("api-ms-win-") == 0 || filePath.find("ext-ms-win-") == 0) {
         std::string apiSetName = filePath;
         std::transform(apiSetName.begin(), apiSetName.end(), apiSetName.begin(), ::tolower);
         LoadDll(process.ResolveApiSetTarget(apiSetName) + ".dll", is64);
@@ -589,48 +590,29 @@ void ModuleLoader::PatchModuleImports(const PEInfo& targetPeInfo) {
         if (!hookInfo.hooks.count(importDllName))
             continue;
 
-        auto& dllInfo = hookInfo.hooks[importDllName];
         uint64_t targetAddress = 0;
 
-        if (dllInfo.funcPhysAddr.count(funcName)) {
-            if (!dllInfo.funcPhysAddr[funcName].forwarder.empty()) {
-                std::string fwdStr = dllInfo.funcPhysAddr[funcName].forwarder;
-                size_t dotPos = fwdStr.find('.');
-                if (dotPos != std::string::npos) {
-                    std::string fwdDll = fwdStr.substr(0, dotPos);
-                    std::string fwdFunc = fwdStr.substr(dotPos + 1);
-                    std::transform(fwdDll.begin(), fwdDll.end(), fwdDll.begin(), ::tolower);
-                    if (fwdDll.size() >= 4 && fwdDll.substr(fwdDll.size() - 4) == ".dll")
-                        fwdDll = fwdDll.substr(0, fwdDll.size() - 4);
-
-                    if (fwdDll.rfind("api-ms-win-crt-", 0) == 0)
-                        fwdDll = "ucrtbase";
-                    else if (fwdDll.find("rtlsupport") != std::string::npos)
-                        fwdDll = "ntdll";
-                    else if (fwdDll.rfind("api-ms-win-", 0) == 0 || fwdDll.rfind("ext-ms-win-", 0) == 0)
-                        fwdDll = process.ResolveApiSetTarget(fwdDll);
-
-                    if (hookInfo.hooks.count(fwdDll) && hookInfo.hooks[fwdDll].funcPhysAddr.count(fwdFunc)) {
-                        targetAddress = hookInfo.hooks[fwdDll].funcPhysAddr[fwdFunc].addr;
-
-                        const std::string& chainFwd = hookInfo.hooks[fwdDll].funcPhysAddr[fwdFunc].forwarder;
-                        if (targetAddress == 0 && !chainFwd.empty()) {
-                            size_t chainDot = chainFwd.find('.');
-                            if (chainDot != std::string::npos) {
-                                std::string chainDll = chainFwd.substr(0, chainDot);
-                                std::string chainFunc = chainFwd.substr(chainDot + 1);
-                                std::transform(chainDll.begin(), chainDll.end(), chainDll.begin(), ::tolower);
-                                if (chainDll.size() >= 4 && chainDll.substr(chainDll.size() - 4) == ".dll")
-                                    chainDll = chainDll.substr(0, chainDll.size() - 4);
-                                if (hookInfo.hooks.count(chainDll) && hookInfo.hooks[chainDll].funcPhysAddr.count(chainFunc))
-                                    targetAddress = hookInfo.hooks[chainDll].funcPhysAddr[chainFunc].addr;
-                            }
-                        }
-                    }
-                }
-            } else {
-                targetAddress = dllInfo.funcPhysAddr[funcName].addr;
-            }
+        std::string currentDll = importDllName;
+        std::string currentFunc = funcName;
+        std::set<std::pair<std::string, std::string>> visited;
+        while (visited.emplace(currentDll, currentFunc).second) {
+            auto module = hookInfo.hooks.find(currentDll);
+            if (module == hookInfo.hooks.end()) break;
+            auto entry = module->second.funcPhysAddr.find(currentFunc);
+            if (entry == module->second.funcPhysAddr.end()) break;
+            if (entry->second.addr) { targetAddress = entry->second.addr; break; }
+            const std::string forwarder = entry->second.forwarder;
+            const auto dot = forwarder.rfind('.');
+            if (dot == std::string::npos) break;
+            currentDll = forwarder.substr(0, dot);
+            currentFunc = forwarder.substr(dot + 1);
+            if (currentFunc.starts_with("#")) currentFunc = "Ordinal_" + currentFunc.substr(1);
+            std::transform(currentDll.begin(), currentDll.end(), currentDll.begin(), [](unsigned char c) { return std::tolower(c); });
+            if (currentDll.ends_with(".dll")) currentDll.resize(currentDll.size() - 4);
+            if (currentDll.rfind("api-ms-win-crt-", 0) == 0) currentDll = "ucrtbase";
+            else if (currentDll.find("rtlsupport") != std::string::npos) currentDll = "ntdll";
+            else if (currentDll.rfind("api-ms-win-", 0) == 0 || currentDll.rfind("ext-ms-win-", 0) == 0)
+                currentDll = process.ResolveApiSetTarget(currentDll);
         }
 
         if (targetAddress == 0 && (importDllName == "ntdll" || importDllName == "kernel32" || importDllName == "kernelbase")) {

@@ -757,7 +757,17 @@ public:
      * @param apiSetName The apiset stub name.
      * @return The real target module name (no ".dll" suffix).
      */
-    static std::string ResolveApiSetTarget(const std::string& apiSetName);
+    std::string ResolveApiSetTarget(const std::string& apiSetName);
+
+    /**
+     * @brief Parses the namespace stored in the .apiset section of apisetschema.dll.
+     * @param data The raw section bytes.
+     * @return Default target module per API set name, both without ".dll".
+     */
+    static std::unordered_map<std::string, std::string> ParseApiSetNamespace(const std::vector<uint8_t>& data);
+
+    bool apiSetSchemaLoaded = false;                           ///< Set once the schema file has been looked for
+    std::unordered_map<std::string, std::string> apiSetSchema; ///< API set targets read from the VFS schema
 
     /**
      * @brief Resolves an absolute address to the exported function it points at.
@@ -807,6 +817,13 @@ public:
      * @param tid The Thread ID to run.
      */
     void RunThread(uint32_t tid);
+
+    /**
+     * @brief Pauses execution on an unhandled exception, with the registers as they were at the fault.
+     * @param address Faulting address.
+     * @param code Exception code.
+     */
+    void PauseOnCrash(uint64_t address, uint32_t code);
 
     /**
      * @brief Simple Round-Robin Scheduler for threads within this process.

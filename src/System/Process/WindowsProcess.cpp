@@ -11,6 +11,7 @@
 #include <sol/sol.hpp>
 #include <format>
 #include <unordered_map>
+#include <set>
 
 /**
  * @namespace
@@ -1494,7 +1495,7 @@ uint32_t WindowsProcess::CreateThread(uint64_t startAddress, uint64_t lpParamete
 	SetupStack(newThread->stackInfo32);
 	SetupStack(newThread->stackInfo64);
 
-	uint64_t t64 = heapManager64->Allocate(processInfo.config.heap.address64, 0x1000);
+	uint64_t t64 = heapManager64->Allocate(processInfo.config.heap.address64, sizeof(TEB64));
 	uint32_t t32 = static_cast<uint32_t>(heapManager32->Allocate(processInfo.config.heap.address32, 0x1000));
 	if (!t64 || !t32)
 		throw WindowsProcessException("CreateThread: heap exhausted allocating TEB.");
@@ -2026,53 +2027,31 @@ uint64_t WindowsProcess::GetEstablisherFrame(const UNWIND_INFO& unwindInfo, uint
  * @return The address of the function, or 0 if not found.
  */
 uint64_t WindowsProcess::GetFunctionAddress(std::string dllName, std::string funcName) {
-	std::string normalizedName = dllName;
-
-	std::transform(normalizedName.begin(), normalizedName.end(), normalizedName.begin(), ::tolower);
-	if (normalizedName.size() >= 4 && normalizedName.substr(normalizedName.size() - 4) == ".dll")
-		normalizedName = normalizedName.substr(0, normalizedName.size() - 4);
-
-	if (normalizedName.rfind("api-ms-win-crt-", 0) == 0)
-		normalizedName = "ucrtbase";
-	else if (normalizedName.find("rtlsupport") != std::string::npos)
-		normalizedName = "ntdll";
-	else if (normalizedName.rfind("api-ms-win-", 0) == 0 || normalizedName.rfind("ext-ms-win-", 0) == 0)
-		normalizedName = ResolveApiSetTarget(normalizedName);
-
-	// Select the correct hook info based on the process mode
 	auto& hookInfo = Is64Mode() ? processInfo.hookInfo64 : processInfo.hookInfo32;
-
-	if (hookInfo.dllAddr.find(normalizedName) == hookInfo.dllAddr.end()) {
-		LogProcess(LogLevel::Error, std::format("Cannot get function address: DLL '{}' not loaded.", normalizedName));
-		return 0;
+	std::set<std::pair<std::string, std::string>> visited;
+	bool forwarded = false;
+	for (;;) {
+		std::transform(dllName.begin(), dllName.end(), dllName.begin(), [](unsigned char c) { return std::tolower(c); });
+		if (dllName.ends_with(".dll")) dllName.resize(dllName.size() - 4);
+		if (dllName.rfind("api-ms-win-crt-", 0) == 0) dllName = "ucrtbase";
+		else if (dllName.find("rtlsupport") != std::string::npos) dllName = "ntdll";
+		else if (dllName.rfind("api-ms-win-", 0) == 0 || dllName.rfind("ext-ms-win-", 0) == 0) dllName = ResolveApiSetTarget(dllName);
+		if (!visited.emplace(dllName, funcName).second) return 0;
+		if (!hookInfo.dllAddr.contains(dllName) && forwarded) LoadDll(dllName + ".dll", Is64Mode());
+		auto module = hookInfo.hooks.find(dllName);
+		if (module == hookInfo.hooks.end()) return 0;
+		auto entry = module->second.funcPhysAddr.find(funcName);
+		if (entry == module->second.funcPhysAddr.end()) return 0;
+		if (entry->second.addr) return entry->second.addr;
+		std::string forwarder = entry->second.forwarder;
+		auto dot = forwarder.rfind('.');
+		if (dot == std::string::npos) return 0;
+		dllName = forwarder.substr(0, dot);
+		funcName = forwarder.substr(dot + 1);
+		if (funcName.starts_with("#")) funcName = "Ordinal_" + funcName.substr(1);
+		forwarded = true;
 	}
 
-	auto& hooks = hookInfo.hooks[normalizedName];
-
-	// Load the address and forwareder name
-	uint64_t addr = hooks.funcPhysAddr[funcName].addr;
-	std::string forwarder = hooks.funcPhysAddr[funcName].forwarder;
-
-	if (addr != 0)
-		return addr;
-
-	// If it's a forwarder, we need to resolve the forwarder to get the actual address
-	if (!forwarder.empty()) {
-		size_t dotPos = forwarder.find('.');
-		if (dotPos == std::string::npos) {
-			LogProcess(LogLevel::Error, std::format("Invalid forwarder string '{}' for function '{}' in DLL '{}'.", forwarder, funcName, normalizedName));
-			return 0;
-		}
-
-		std::string forwarderDll = forwarder.substr(0, dotPos);
-		std::string forwarderFunc = forwarder.substr(dotPos + 1);
-
-		LogProcess(LogLevel::Info, std::format("Resolving forwarder '{}' for function '{}' in DLL '{}'.", forwarder, funcName, normalizedName));
-		return GetFunctionAddress(forwarderDll, forwarderFunc);
-	}
-
-	LogProcess(LogLevel::Error, std::format("Function '{}' not found in DLL '{}'.", funcName, normalizedName));
-	return 0;
 };
 
 /**
@@ -2982,13 +2961,68 @@ void WindowsProcess::RequestGateSwitch(uc_mode targetMode, uint64_t returnAddres
 }
 
 /**
+ * @brief Parses the namespace stored in the .apiset section of apisetschema.dll.
+ * @param data The raw section bytes.
+ * @return Default target module per API set name, both without ".dll".
+ */
+std::unordered_map<std::string, std::string> WindowsProcess::ParseApiSetNamespace(const std::vector<uint8_t>& data) {
+	std::unordered_map<std::string, std::string> result;
+	auto read32 = [&](size_t offset, uint32_t& value) {
+		if (offset > data.size() || data.size() - offset < 4) return false;
+		std::memcpy(&value, data.data() + offset, 4);
+		return true;
+	};
+	auto readName = [&](uint32_t offset, uint32_t length) {
+		std::string name;
+		if ((length & 1) || offset > data.size() || length > data.size() - offset) return name;
+		for (size_t i = offset; i < size_t(offset) + length; i += 2) {
+			if (data[i + 1] || !data[i]) return std::string{};
+			name += static_cast<char>(std::tolower(static_cast<unsigned char>(data[i])));
+		}
+		return name;
+	};
+	uint32_t version, size, count, entries;
+	if (!read32(0, version) || version != 6 || !read32(4, size) || size > data.size() || size < 28 ||
+		!read32(12, count) || !read32(16, entries) || entries > size || count > (size - entries) / 24) return result;
+	for (uint32_t i = 0; i < count; ++i) {
+		size_t e = size_t(entries) + i * 24;
+		uint32_t no, nl, values, nvalues;
+		if (!read32(e + 4, no) || !read32(e + 8, nl) || !read32(e + 16, values) || !read32(e + 20, nvalues) ||
+			values > size || nvalues > (size - values) / 20) continue;
+		auto name = readName(no, nl);
+		for (uint32_t j = 0; j < nvalues && !name.empty(); ++j) {
+			size_t v = size_t(values) + j * 20;
+			uint32_t aliasLength, targetOffset, targetLength;
+			if (!read32(v + 8, aliasLength) || !read32(v + 12, targetOffset) || !read32(v + 16, targetLength) || aliasLength) continue;
+			auto target = readName(targetOffset, targetLength);
+			if (target.ends_with(".dll")) target.resize(target.size() - 4);
+			if (!target.empty()) result[name] = target;
+			break;
+		}
+	}
+	return result;
+}
+
+/**
  * @brief Resolves an api-ms-win-* / ext-ms-win-* apiset stub name to its real target module name.
  * @param apiSetName The apiset stub name (lowercased, ".dll" stripped).
  * @return The real target module name (no ".dll" suffix).
  */
 std::string WindowsProcess::ResolveApiSetTarget(const std::string& apiSetName) {
+	if (!apiSetSchemaLoaded) {
+		apiSetSchemaLoaded = true;
+		try {
+			PEFile schema(windowsSystem->systemInfo.vfs.GetRealPath("C:\\Windows\\System32\\apisetschema.dll"));
+			for (const auto& section : schema.GetPEInfo().sections)
+				if (section.name == ".apiset") { apiSetSchema = ParseApiSetNamespace(section.data); break; }
+		} catch (const std::exception&) { }
+	}
+	std::string name = apiSetName;
+	std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return std::tolower(c); });
+	if (name.ends_with(".dll")) name.resize(name.size() - 4);
+	if (auto it = apiSetSchema.find(name); it != apiSetSchema.end()) return it->second;
 	for (const auto& [prefix, target] : kApiSetOverrides) {
-		if (apiSetName.rfind(prefix, 0) == 0)
+		if (name.rfind(prefix, 0) == 0)
 			return target;
 	}
 	return "kernelbase";
@@ -3428,6 +3462,13 @@ void WindowsProcess::RunThread(uint32_t tid) {
 			}
 
 			else {
+				const uint64_t faulting = Is64Mode() ? unicornEngine->ReadRegister<uint64_t>(UC_X86_REG_RIP) : static_cast<uint64_t>(unicornEngine->ReadRegister<uint32_t>(UC_X86_REG_EIP));
+				if (windowsSystem->pauseOnCrash && processInfo.crashPausedAddress != faulting) {
+					PauseOnCrash(faulting, TranslateErrorCode(ex.code));
+					thread->SaveContext();
+					return;
+				}
+
 				LogProcess(LogLevel::Error, std::format("Unhandled Exception in Thread {}: {}", tid, TranslateErrorCode(ex.code)));
 
 				thread->status = ThreadStatus::Stopped;
@@ -3440,6 +3481,19 @@ void WindowsProcess::RunThread(uint32_t tid) {
 			throw;
 		}
 	}
+}
+
+/**
+ * @brief Pauses execution on an unhandled exception, with the registers as they were at the fault.
+ * @param address Faulting address.
+ * @param code Exception code.
+ */
+void WindowsProcess::PauseOnCrash(uint64_t address, uint32_t code) {
+	processInfo.crashPausedAddress = address;
+	windowsSystem->isPaused = true;
+	processInfo.breakpointStopPending = true;
+	DispatchEvent(EVENT_BREAKPOINT_HIT, address, std::format("Unhandled Exception Breakpoint Hit: 0x{:X}", code));
+	unicornEngine->Stop();
 }
 
 /**
@@ -4824,5 +4878,3 @@ void WindowsProcess::UpdateGDT(uint64_t tebAddress) {
 int64_t WindowsProcess::UpdateModuleCount(uint64_t moduleBase, bool increment) const {
 	return moduleLoader->UpdateModuleCount(moduleBase, increment);
 }
-
-

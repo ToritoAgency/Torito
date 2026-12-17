@@ -325,6 +325,7 @@ namespace {
 		sys.RegisterSystemCodeHook("kernel32!FreeLibraryAndExitThread", APIHooks::Kernel32::FreeLibraryAndExitThread);
 		sys.RegisterSystemCodeHook("kernel32!GetCommandLineA", APIHooks::Kernel32::GetCommandLineA);
 		sys.RegisterSystemCodeHook("kernel32!GetCommandLineW", APIHooks::Kernel32::GetCommandLineW);
+		sys.RegisterSystemCodeHook("kernel32!GetVersion", APIHooks::Kernel32::GetVersion);
 		sys.RegisterSystemCodeHook("kernel32!GetComputerNameA", APIHooks::Kernel32::GetComputerNameA);
 		sys.RegisterSystemCodeHook("kernel32!GetComputerNameExW", APIHooks::Kernel32::GetComputerNameExW);
 		sys.RegisterSystemCodeHook("kernel32!GetComputerNameW", APIHooks::Kernel32::GetComputerNameW);
@@ -641,6 +642,8 @@ namespace {
 		sys.RegisterSystemCodeHook("kernelbase!IsProcessInJob", APIHooks::Kernel32::IsProcessInJob);
 		sys.RegisterSystemCodeHook("kernelbase!IsProcessorFeaturePresent", APIHooks::Kernel32::IsProcessorFeaturePresent);
 		sys.RegisterSystemCodeHook("kernelbase!IsThreadAFiber", APIHooks::Kernel32::IsThreadAFiber);
+		sys.RegisterSystemCodeHook("kernelbase!GetVersion", APIHooks::Kernel32::GetVersion);
+		sys.RegisterSystemCodeHook("kernelbase!ResolveDelayLoadedAPI", APIHooks::Ntdll::ResolveDelayLoadedAPI);
 		sys.RegisterSystemCodeHook("kernelbase!IsValidLocaleName", APIHooks::Kernel32::IsValidLocaleName);
 		sys.RegisterSystemCodeHook("kernelbase!K32EnumProcesses", APIHooks::Kernelbase::K32EnumProcesses);
 		sys.RegisterSystemCodeHook("kernelbase!LCMapStringEx", APIHooks::Kernelbase::LCMapStringEx);
@@ -880,6 +883,7 @@ namespace {
 		sys.RegisterSystemCodeHook("ntdll!RtlAllocateHeap", APIHooks::Ntdll::RtlAllocateHeap);
 		sys.RegisterSystemCodeHook("ntdll!RtlCaptureContext", APIHooks::Ntdll::RtlCaptureContext);
 		sys.RegisterSystemCodeHook("ntdll!RtlCompareMemory", APIHooks::Ntdll::RtlCompareMemory);
+		sys.RegisterSystemCodeHook("ntdll!memcmp", APIHooks::Ntdll::Memcmp);
 		sys.RegisterSystemCodeHook("ntdll!RtlCompressBuffer", APIHooks::Ntdll::RtlCompressBuffer);
 		sys.RegisterSystemCodeHook("ntdll!RtlCopyMemory", APIHooks::Ntdll::RtlCopyMemory);
 		sys.RegisterSystemCodeHook("ntdll!RtlCreateHeap", APIHooks::Ntdll::RtlCreateHeap);

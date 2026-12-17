@@ -357,3 +357,151 @@ TEST(Phase7SecurityIsolation, CrossThreadRequestStopTerminatesInfiniteLoopUnderO
     EXPECT_FALSE(engine.IsRunning());
     EXPECT_LT(elapsedMs, 1000) << "Cross-thread RequestStop() took " << elapsedMs << " ms (>= 1s)";
 }
+
+TEST(CompatibilityRegressions, NonRelocatableImageUsesPreferredBaseWithAslrEnabled) {
+    ScopedTempDir vfs("non-relocatable");
+    // Read a value through an absolute address, as a fixed-base executable does.
+    const std::vector<uint8_t> code = {
+        0x48, 0xb8, 0x10, 0x10, 0x00, 0x40, 0x01, 0x00, 0x00, 0x00,
+        0x8b, 0x00, 0xc3, 0x90, 0x90, 0x90, 0x78, 0x56, 0x34, 0x12
+    };
+    PeFixtureBuilder::WriteBinaryFile(vfs.path / "C" / "fixed.exe", PeFixtureBuilder::BuildMinimalPe64(code));
+    auto cfg = torito::EngineConfig::Default();
+    cfg.vfsRoot = vfs.path;
+    cfg.aslrEnabled = true;
+    torito::Engine engine(cfg);
+    engine.LoadBinary("C:\\fixed.exe");
+    engine.Start(5);
+    EXPECT_EQ(engine.ReadRegisters()["RAX"], "0x0000000012345678");
+}
+
+namespace {
+// Minimal import/export tables let a guest exercise a built-in API without host DLLs.
+void Put32(std::vector<uint8_t>& b, size_t p, uint32_t v) {
+    for (size_t i = 0; i < 4; ++i) b[p + i] = static_cast<uint8_t>(v >> (8 * i));
+}
+void Put64(std::vector<uint8_t>& b, size_t p, uint64_t v) {
+    for (size_t i = 0; i < 8; ++i) b[p + i] = static_cast<uint8_t>(v >> (8 * i));
+}
+void PutString(std::vector<uint8_t>& b, size_t p, const std::string& s) {
+    std::copy(s.begin(), s.end(), b.begin() + p);
+}
+void MakeApiFixtures(const std::filesystem::path& root, const std::string& dll, const std::string& api,
+                     std::vector<uint8_t> code) {
+    code.resize(0x400);
+    Put32(code, 0x100, 0x1180); // import lookup table
+    Put32(code, 0x10c, 0x1160); // DLL name
+    Put32(code, 0x110, 0x11a0); // IAT
+    PutString(code, 0x160, dll + ".dll");
+    Put64(code, 0x180, 0x11c0);
+    Put64(code, 0x1a0, 0x11c0);
+    PutString(code, 0x1c2, api);
+    auto exe = PeFixtureBuilder::BuildMinimalPe64(code);
+    Put32(exe, 0x40 + 24 + 112 + 8, 0x1100); // import directory
+    Put32(exe, 0x40 + 24 + 112 + 12, 40);
+    PeFixtureBuilder::WriteBinaryFile(root / "C" / "api.exe", exe);
+
+    std::vector<uint8_t> exports(0x300);
+    exports[0] = 0xc3;
+    Put32(exports, 0x110, 1); // ordinal base
+    Put32(exports, 0x114, 1); // function count
+    Put32(exports, 0x118, 1); // name count
+    Put32(exports, 0x11c, 0x1140);
+    Put32(exports, 0x120, 0x1148);
+    Put32(exports, 0x124, 0x1150);
+    Put32(exports, 0x140, 0x1000);
+    Put32(exports, 0x148, 0x1160);
+    PutString(exports, 0x160, api);
+    auto image = PeFixtureBuilder::BuildMinimalPe64(exports, 0x180000000, true);
+    Put32(image, 0x40 + 24 + 112, 0x1100);
+    Put32(image, 0x40 + 24 + 116, 0x80);
+    PeFixtureBuilder::WriteBinaryFile(root / "C" / "Windows" / "System32" / (dll + ".dll"), image);
+}
+}
+
+TEST(CompatibilityRegressions, RegistryAcceptsSignExtendedPredefinedHandle) {
+    ScopedTempDir vfs("registry-hkey64");
+    std::vector<uint8_t> code = {
+        0x48, 0x83, 0xec, 0x38,                         // sub rsp, 38h
+        0x48, 0xc7, 0xc1, 0x02, 0x00, 0x00, 0x80,       // mov rcx, sign-extended HKLM
+        0x48, 0x8d, 0x15, 0xee, 0x01, 0x00, 0x00,       // lea rdx, [rip+1eeh]
+        0x45, 0x31, 0xc0, 0x45, 0x31, 0xc9,             // zero options and access
+        0x48, 0x8d, 0x44, 0x24, 0x30,                   // lea rax, [rsp+30h]
+        0x48, 0x89, 0x44, 0x24, 0x20,                   // fifth argument
+        0xff, 0x15, 0x78, 0x01, 0x00, 0x00,             // call [IAT]
+        0x48, 0x83, 0xc4, 0x38, 0xc3
+    };
+    code.resize(0x240);
+    PutString(code, 0x200, "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion");
+    MakeApiFixtures(vfs.path, "advapi32", "RegOpenKeyExA", code);
+    auto cfg = torito::EngineConfig::Default();
+    cfg.vfsRoot = vfs.path;
+    cfg.aslrEnabled = false;
+    torito::Engine engine(cfg);
+    engine.LoadBinary("C:\\api.exe");
+    engine.Start(5);
+    EXPECT_EQ(engine.ReadRegisters()["RAX"], "0x0000000000000000");
+}
+
+TEST(CompatibilityRegressions, NativeWriteToStandardOutputReportsBytesAndEmitsOutput) {
+    ScopedTempDir vfs("native-stdout");
+    std::vector<uint8_t> code = {
+        0x48, 0x83, 0xec, 0x58,                         // stack arguments and IO_STATUS_BLOCK
+        0xb9, 0x40, 0x00, 0x01, 0x00,                   // stdout
+        0x31, 0xd2, 0x45, 0x31, 0xc0, 0x45, 0x31, 0xc9,
+        0x48, 0x8d, 0x44, 0x24, 0x48,
+        0x48, 0x89, 0x44, 0x24, 0x20,
+        0x48, 0x8d, 0x05, 0, 0, 0, 0,                  // buffer address, patched below
+        0x48, 0x89, 0x44, 0x24, 0x28,
+        0x48, 0xc7, 0x44, 0x24, 0x30, 0x04, 0, 0, 0,
+        0x48, 0xc7, 0x44, 0x24, 0x38, 0, 0, 0, 0,
+        0xff, 0x15, 0, 0, 0, 0,                        // call IAT, patched below
+        0x48, 0x83, 0xc4, 0x58, 0xc3
+    };
+    Put32(code, 30, 0x200 - 34);
+    Put32(code, 59, 0x1a0 - 63);
+    code.resize(0x240);
+    PutString(code, 0x200, "test");
+    MakeApiFixtures(vfs.path, "ntdll", "NtWriteFile", code);
+    auto cfg = torito::EngineConfig::Default();
+    cfg.vfsRoot = vfs.path;
+    cfg.aslrEnabled = false;
+    torito::Engine engine(cfg);
+    std::string output;
+    engine.SetEventCallback([&](const torito::Event& event) {
+        if (event.logLevel == LogLevel::Stdout) output += event.description;
+    });
+    engine.LoadBinary("C:\\api.exe");
+    engine.Start(5);
+    EXPECT_EQ(engine.ReadRegisters()["RAX"], "0x0000000000000000");
+    EXPECT_EQ(output, "test");
+}
+
+TEST(CompatibilityRegressions, CodePage1252ConvertsSingleByteCharacters) {
+    ScopedTempDir vfs("cp1252");
+    std::vector<uint8_t> code = {
+        0x48, 0x83, 0xec, 0x38,
+        0xb9, 0xe4, 0x04, 0, 0,                        // CP 1252
+        0x31, 0xd2,
+        0x4c, 0x8d, 0x05, 0, 0, 0, 0,                  // source
+        0x41, 0xb9, 0x03, 0, 0, 0,                    // length
+        0x48, 0x8d, 0x44, 0x24, 0x30,
+        0x48, 0x89, 0x44, 0x24, 0x20,
+        0x48, 0xc7, 0x44, 0x24, 0x28, 0x03, 0, 0, 0,
+        0xff, 0x15, 0, 0, 0, 0,
+        0x0f, 0xb7, 0x44, 0x24, 0x32,                  // second output character
+        0x48, 0x83, 0xc4, 0x38, 0xc3
+    };
+    Put32(code, 14, 0x200 - 18);
+    Put32(code, 45, 0x1a0 - 49);
+    code.resize(0x240);
+    code[0x200] = 'A'; code[0x201] = 0xe9; code[0x202] = 'B';
+    MakeApiFixtures(vfs.path, "kernel32", "MultiByteToWideChar", code);
+    auto cfg = torito::EngineConfig::Default();
+    cfg.vfsRoot = vfs.path;
+    cfg.aslrEnabled = false;
+    torito::Engine engine(cfg);
+    engine.LoadBinary("C:\\api.exe");
+    engine.Start(5);
+    EXPECT_EQ(engine.ReadRegisters()["RAX"], "0x00000000000000E9");
+}

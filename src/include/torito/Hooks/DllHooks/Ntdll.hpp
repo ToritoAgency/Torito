@@ -989,6 +989,18 @@ void RtlUserThreadStart(WindowsProcess& proc);
  */
 void VDbgPrintExWithPrefixInternal(WindowsProcess& proc);
 
+/**
+ * @brief Hook for memcmp, comparing the two buffers as unsigned bytes.
+ * @param proc The WindowsProcess instance.
+ */
+void Memcmp(WindowsProcess& proc);
+
+/**
+ * @brief Hook for ResolveDelayLoadedAPI, loading the module and patching the delay import slot.
+ * @param proc The WindowsProcess instance.
+ */
+void ResolveDelayLoadedAPI(WindowsProcess& proc);
+
 }
 }
 

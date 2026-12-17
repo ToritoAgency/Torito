@@ -368,7 +368,7 @@ struct TEB64 {
 	uint64_t ThreadLocalStoragePointer; ///< 0x58
 	uint64_t ProcessEnvironmentBlock;   ///< 0x60
 	uint32_t LastErrorValue;			///< 0x68
-	uint8_t Padding[0x1000 - 0x6C];     ///< 0x6C (pads the TEB out to a full page)
+	uint8_t Padding[0x2000 - 0x6C];     ///< 0x6C (remaining x64 TEB storage)
 };
 
 /**
@@ -1182,7 +1182,7 @@ static_assert(sizeof(RTL_USER_PROCESS_PARAMETERS32) == 0x90);
 static_assert(sizeof(RTL_USER_PROCESS_PARAMETERS64) == 0xF0);
 static_assert(sizeof(PEB32) == 0x1000);
 static_assert(sizeof(NT_TIB64_) == 0x38);
-static_assert(sizeof(TEB64) == 0x1000);
+static_assert(sizeof(TEB64) == 0x2000);
 static_assert(sizeof(PEB64) == 0x1000);
 static_assert(sizeof(KSYSTEM_TIME) == 0x0C);
 static_assert(sizeof(PROCESS_INFORMATION32) == 0x10);

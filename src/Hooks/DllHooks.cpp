@@ -140,6 +140,8 @@ namespace {
  * @return The key path, or an empty string for an invalid handle.
  */
 std::string APIHooks::Common::ResolveHKeyPath(WindowsProcess& proc, uint64_t hKeyValue) {
+	// Predefined HKEY values are sign-extended when passed as handles on x64.
+	if ((hKeyValue >> 32) == 0xFFFFFFFFu) hKeyValue = static_cast<uint32_t>(hKeyValue);
 	if (hKeyValue == reinterpret_cast<uint64_t>(HKEY_CLASSES_ROOT))   return "HKEY_CLASSES_ROOT";
 	if (hKeyValue == reinterpret_cast<uint64_t>(HKEY_CURRENT_USER))   return "HKEY_CURRENT_USER";
 	if (hKeyValue == reinterpret_cast<uint64_t>(HKEY_LOCAL_MACHINE))  return "HKEY_LOCAL_MACHINE";
@@ -4526,7 +4528,7 @@ uint64_t APIHooks::Common::LoadLibraryImpl(WindowsProcess& proc, const std::stri
 
 	uint64_t moduleBase = it != hookInfo.dllAddr.end() ? it->second
 		: (normalizedName.rfind("api-ms-win-", 0) == 0 || normalizedName.rfind("ext-ms-win-", 0) == 0
-			? hookInfo.dllAddr[WindowsProcess::ResolveApiSetTarget(normalizedName)] : 0);
+			? hookInfo.dllAddr[proc.ResolveApiSetTarget(normalizedName)] : 0);
 
 	proc.DispatchTelemetry(CATEGORY_MODULE, std::format("LoadLibrary \"{}\"", dllPath), nlohmann::json{
 		{"api", "LoadLibrary"}, {"path", dllPath}, {"moduleBase", moduleBase}
@@ -4558,4 +4560,3 @@ uint32_t APIHooks::Common::TraceControlStub(WindowsProcess& proc, const std::str
 	proc.GetEngine()->WriteRegister(proc.GetModeRegister(RegId::AX), static_cast<uint64_t>(ERROR_ACCESS_DENIED));
 	return ERROR_ACCESS_DENIED;
 }
-

@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include <torito/System/WindowsSystem.hpp>
 #include <torito/System/Process/WindowsProcess.hpp>
+#include <torito/System/Process/WindowsThread.hpp>
 
 /**
  * @namespace
@@ -77,6 +78,81 @@ struct Guest {
 };
 }
 
+TEST(StartupHooks, ThreadTebHasIndependentExtendedStorage) {
+    Guest guest(true);
+    const auto first = guest.process->CreateThread(kReturn, 0);
+    const auto second = guest.process->CreateThread(kReturn, 0);
+    const auto teb1 = guest.process->GetThread(first)->tebAddress64;
+    const auto teb2 = guest.process->GetThread(second)->tebAddress64;
+    EXPECT_EQ(guest.Read<uint64_t>(teb1 + 0x1820), 0u);
+    EXPECT_EQ(guest.Read<uint64_t>(teb2 + 0x1820), 0u);
+    guest.Write<uint64_t>(teb1 + 0x1820, 0x1234);
+    EXPECT_EQ(guest.Read<uint64_t>(teb2 + 0x1820), 0u);
+}
+
+TEST(StartupHooks, ApiSetNamespaceAndForwarderChain) {
+    std::vector<uint8_t> schema(160);
+    auto put = [&](size_t at, uint32_t value) { std::memcpy(schema.data() + at, &value, 4); };
+    auto name = [&](size_t at, const char* text) {
+        for (size_t i = 0; text[i]; ++i) schema[at + i * 2] = text[i];
+    };
+    put(0, 6); put(4, schema.size()); put(12, 1); put(16, 28);
+    put(32, 72); put(36, 16); put(44, 52); put(48, 1);
+    put(64, 100); put(68, 20);
+    name(72, "api-test"); name(100, "target.dll");
+    auto parsed = WindowsProcess::ParseApiSetNamespace(schema);
+    ASSERT_EQ(parsed.size(), 1u);
+    EXPECT_EQ(parsed["api-test"], "target");
+    put(48, UINT32_MAX);
+    EXPECT_TRUE(WindowsProcess::ParseApiSetNamespace(schema).empty());
+
+    Guest guest(true);
+    auto& hooks = guest.process->processInfo.hookInfo64;
+    for (const char* dll : {"first", "second", "third", "fourth"}) hooks.dllAddr[dll] = 1;
+    hooks.hooks["first"].funcPhysAddr["f"].forwarder = "second.f";
+    hooks.hooks["second"].funcPhysAddr["f"].forwarder = "third.f";
+    hooks.hooks["third"].funcPhysAddr["f"].forwarder = "fourth.#7";
+    hooks.hooks["fourth"].funcPhysAddr["Ordinal_7"].addr = 0x1234;
+    EXPECT_EQ(guest.process->GetFunctionAddress("first", "f"), 0x1234u);
+    hooks.hooks["fourth"].funcPhysAddr["Ordinal_7"] = {.addr = 0, .forwarder = "first.f"};
+    EXPECT_EQ(guest.process->GetFunctionAddress("first", "f"), 0u);
+}
+
+TEST(StartupHooks, MemcmpComparesUnsignedBytes) {
+    for (bool is64 : {false, true}) {
+        Guest guest(is64);
+        guest.Write(kData, std::array<uint8_t, 4>{'v', 0x80, 'x', 0});
+        guest.Write(kData + 16, std::array<uint8_t, 4>{'=', 0x7f, 'x', 0});
+        EXPECT_GT(static_cast<int32_t>(guest.Call("ntdll!memcmp", {kData, kData + 16, 1})), 0);
+        EXPECT_GT(static_cast<int32_t>(guest.Call("ntdll!memcmp", {kData + 1, kData + 17, 1})), 0);
+        EXPECT_LT(static_cast<int32_t>(guest.Call("ntdll!memcmp", {kData + 16, kData, 1})), 0);
+        EXPECT_EQ(guest.Call("ntdll!memcmp", {kData, kData, 4}), 0u);
+        EXPECT_EQ(guest.Call("ntdll!memcmp", {0, 0, 0}), 0u);
+    }
+}
+
+TEST(StartupHooks, ResolveDelayImportByNameAndOrdinal) {
+    for (bool is64 : {false, true}) for (bool ordinal : {false, true}) {
+        Guest guest(is64);
+        auto& info = is64 ? guest.process->processInfo.hookInfo64 : guest.process->processInfo.hookInfo32;
+        info.dllAddr["sample"] = 0x400000;
+        info.hooks["sample"].funcPhysAddr[ordinal ? "Ordinal_7" : "Example"].addr = 0x401000;
+        guest.Write<uint32_t>(kData + 0x100, 1);
+        guest.Write<uint32_t>(kData + 0x104, 0x400);
+        guest.Write<uint32_t>(kData + 0x108, 0x380);
+        guest.Write<uint32_t>(kData + 0x10c, 0x200);
+        guest.Write<uint32_t>(kData + 0x110, 0x300);
+        guest.Write(kData + 0x400, std::array<char, 11>{'s','a','m','p','l','e','.','d','l','l',0});
+        guest.Write(kData + 0x502, std::array<char, 8>{'E','x','a','m','p','l','e',0});
+        const uint64_t value = ordinal ? (is64 ? (1ull << 63) | 7 : (1ull << 31) | 7) : 0x500;
+        if (is64) guest.Write<uint64_t>(kData + 0x300, value);
+        else guest.Write<uint32_t>(kData + 0x300, value);
+        EXPECT_EQ(guest.Call("kernelbase!ResolveDelayLoadedAPI", {kData, kData + 0x100, 0, 0, kData + 0x200, 0}), 0x401000u);
+        EXPECT_EQ(is64 ? guest.Read<uint64_t>(kData + 0x200) : guest.Read<uint32_t>(kData + 0x200), 0x401000u);
+        EXPECT_EQ(is64 ? guest.Read<uint64_t>(kData + 0x380) : guest.Read<uint32_t>(kData + 0x380), 0x400000u);
+    }
+}
+
 TEST(StartupHooks, GetVersionExW) {
     for (bool is64 : {false, true}) for (const char* dll : {"kernel32", "kernelbase"}) {
         Guest guest(is64);
@@ -90,6 +166,13 @@ TEST(StartupHooks, GetVersionExW) {
         guest.Write<uint32_t>(kData, 4);
         EXPECT_EQ(guest.Call(name, {kData}), 0u);
         EXPECT_EQ(guest.process->lastError, 122u);
+    }
+}
+
+TEST(StartupHooks, GetVersionUsesSharedData) {
+    for (bool is64 : {false, true}) for (const char* dll : {"kernel32", "kernelbase"}) {
+        Guest guest(is64);
+        EXPECT_EQ(guest.Call(std::string(dll) + "!GetVersion", {}), (19045u << 16) | 10u);
     }
 }
 
