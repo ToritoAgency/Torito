@@ -184,12 +184,15 @@ jobs:
           cmake --install build --prefix "$PWD/$name"
           find /opt/torito-deps -name 'libcapstone.so*' -exec cp -a {} "$name/lib/" \;
           find /opt/torito-deps -name 'libunicorn.so*' -exec cp -a {} "$name/lib/" \;
-          mkdir out
+          # GPL: Unicorn's source travels inside the package; GitHub already offers Torito's.
+          curl -fsSL https://github.com/capstone-engine/capstone/archive/refs/tags/5.0.7.tar.gz -o /tmp/capstone-5.0.7.tar.gz
+          curl -fsSL https://github.com/unicorn-engine/unicorn/archive/refs/tags/2.1.4.tar.gz -o /tmp/unicorn-2.1.4.tar.gz
+          mkdir -p "$name/share/licenses/capstone" "$name/share/licenses/unicorn"
+          tar -xzf /tmp/capstone-5.0.7.tar.gz -C "$name/share/licenses/capstone" --strip-components=1 capstone-5.0.7/LICENSE.TXT capstone-5.0.7/LICENSE_LLVM.TXT
+          tar -xzf /tmp/unicorn-2.1.4.tar.gz -C "$name/share/licenses/unicorn" --strip-components=1 unicorn-2.1.4/COPYING
+          mkdir -p "$name/share/source" out
+          cp /tmp/unicorn-2.1.4.tar.gz "$name/share/source/"
           tar -czf "out/$name.tar.gz" "$name"
-          # GPL: the source that matches the binary goes out with it.
-          git archive --prefix=torito/ -o out/torito-source.tar.gz HEAD
-          curl -fsSL https://github.com/capstone-engine/capstone/archive/refs/tags/5.0.7.tar.gz -o out/capstone-5.0.7.tar.gz
-          curl -fsSL https://github.com/unicorn-engine/unicorn/archive/refs/tags/2.1.4.tar.gz -o out/unicorn-2.1.4.tar.gz
           (cd out && sha256sum * > SHA256SUMS)
 
       - name: Draft the release
